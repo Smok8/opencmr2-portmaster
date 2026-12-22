@@ -15,4 +15,4 @@ cover/screenshot PNG 640×480 en raíz y carpeta, gameinfo.xml a
 Mismo build que la v1.5 confirmada, con el arreglo de la pantalla de
 nombre (A acepta con la etiqueta completa, Start = Intro) y portada
 azul. Zip `opencmr2-v1.6.zip` SHA-256
-`cb518412c7f781d75fa8ae8c180e0a80cff47ecc0e8c81af059cc4f7b26cc7ee`.
+`de669f445d00de6f9d6f157916c4281afbba60ed37a9819b711066f3cfd2306a`.
