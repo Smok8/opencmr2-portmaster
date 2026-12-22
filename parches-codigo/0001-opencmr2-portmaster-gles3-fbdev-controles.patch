@@ -1,3 +1,40 @@
+diff --git a/game/FrontendScreens.cpp b/game/FrontendScreens.cpp
+index 4227cda..ce8fcc7 100644
+--- a/game/FrontendScreens.cpp
++++ b/game/FrontendScreens.cpp
+@@ -1692,6 +1692,18 @@ void FrontendMenu_UpdateAndSwitchActive(void)
+     if (g_pActiveMenu != FrontendMenu_GetDeviceBindings() && g_pActiveMenu != FrontendMenu_GetDeviceCalibration())
+         Input_MergeAssignedJoystickButtons(g_frontendOverlayMode, pDevice);
+     input = pDevice->pressed;
++    // PORT (PortMaster v1.6): the name-entry screens tell the player to press
++    // Return, which a handheld gamepad does not have. Start acts as Return
++    // there: it moves to the "fin" entry and confirms it, from any cursor
++    // position. (A also accepts once the 3-letter label is complete, see
++    // FrontendProfile_PickNameCharacter.)
++    if ((g_pActiveMenu == FrontendMenu_GetProfileNameEntry() ||
++         g_pActiveMenu == FrontendMenu_GetProfileRenameEntry()) &&
++        (input & (1u << INPUT_PAUSE))) {
++        g_pActiveMenu->cursor = 2;
++        g_pActiveMenu->items[2].max = 9;
++        input = (input & ~(1u << INPUT_PAUSE)) | 0x10;
++    }
+     if (g_frontendOverlayMode == 1)
+         input |= CInput::GetAvailableDeviceRecord(Input_GetControllerSlotMapping(0))->pressed & 0x20;
+     pNext = (Menu *)Menu_Update(g_pActiveMenu, input);
+@@ -3431,7 +3443,12 @@ void FrontendProfile_PickNameCharacter(Menu *pMenu, int param)
+         }
+         Menu_PlaySoundId(1);
+     } else {
+-        Menu_PlaySoundId(3);
++        // PORT (PortMaster v1.6): label complete (3 letters) and A pressed
++        // anywhere but "borr": accept, as Return would. The screen footer
++        // asks for Return, which a gamepad does not have, and hunting the
++        // "fin" entry with the cursor left players stuck here.
++        Menu_SetNextAction(FrontendProfile_GetRenameMenu());
++        return;
+     }
+     RallyData_SetEditedDriverOrCategoryName(FrontendProfile_GetCurrentPlayer(), CFrontend::m_stringDest);
+ }
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index c3c896c..7fad11c 100644
 --- a/src/CMakeLists.txt
@@ -17,8 +54,21 @@ index c3c896c..7fad11c 100644
                  ${renames} --output ${glsl} ${output}
              DEPENDS ${output}
              COMMENT "Translating shader ${shader} to GLSL 330")
+diff --git a/src/input/bindings.cpp b/src/input/bindings.cpp
+index a9173e4..3d57a03 100644
+--- a/src/input/bindings.cpp
++++ b/src/input/bindings.cpp
+@@ -184,7 +184,7 @@ const char *const s_keyboard2[INPUT_ACTION_COUNT] = {
+     "Left", "Right", "Up", "Down", "Return | Keypad Enter", "Escape",
+ };
+ const char *const s_gamepad[INPUT_ACTION_COUNT] = {
+-    "leftx-", "leftx+", "righttrigger", "lefttrigger", "a", "rightshoulder", "leftshoulder", "y", "b",
++    "leftx- | dpleft", "leftx+ | dpright", "righttrigger | rightshoulder", "lefttrigger | leftshoulder", "a", "rightshoulder", "leftshoulder", "y", "b",
+     "start | back",
+     "dpleft | leftx-", "dpright | leftx+", "dpup | lefty-", "dpdown | lefty+", "a", "b",
+ };
 diff --git a/src/input/input_sdl.cpp b/src/input/input_sdl.cpp
-index 7d0946f..a5258ac 100644
+index 7d0946f..ecf28d0 100644
 --- a/src/input/input_sdl.cpp
 +++ b/src/input/input_sdl.cpp
 @@ -155,7 +155,14 @@ void EnsureInit()
@@ -37,7 +87,21 @@ index 7d0946f..a5258ac 100644
      s_initialised = true;
  #ifdef __ANDROID__
      s_touchOnly = AndroidTouchOnly();
-@@ -388,6 +395,11 @@ void ScanJoysticks()
+@@ -344,6 +351,13 @@ void Open(SDL_JoystickID id)
+             (SDL_GetJoystickVendor(joystick) == 0x28de && SDL_GetJoystickProduct(joystick) == 0x11ff) ||
+                     (gamepad && SDL_GetGamepadSteamHandle(gamepad)) ? ", Steam virtual gamepad" : "",
+             guid, path ? path : "no path", device->profile->section.c_str());
++    // PortMaster/RG: log the mapping SDL actually applied, so a shifted
++    // button layout can be told apart from a wrong profile in the log.
++    if (gamepad != NULL) {
++        char *mapping = SDL_GetGamepadMapping(gamepad);
++        Sys_Log("controller mapping: %s", mapping ? mapping : "(none)");
++        SDL_free(mapping);
++    }
+     s_devicesChanged = true;
+ }
+ 
+@@ -388,6 +402,11 @@ void ScanJoysticks()
          count = 0;
      std::vector<SDL_JoystickID> present(ids, ids + count);
      SDL_free(ids);

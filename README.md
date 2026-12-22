@@ -6,11 +6,12 @@
 
 ## 🖼️ Capturas en partida
 
-|  |  |  |
-| :---: | :---: | :---: |
-| <a href="screenshots/screenshot-1.png"><img src="screenshots/screenshot-1.png" width="260" alt="Tramo de bosque con HUD de tiempos y notas"></a><br>Tramo de bosque | <a href="screenshots/screenshot-2.png"><img src="screenshots/screenshot-2.png" width="260" alt="Tramo de nieve al atardecer"></a><br>Nieve al atardecer | <a href="screenshots/screenshot-3.png"><img src="screenshots/screenshot-3.png" width="260" alt="Ford Focus WRC de McRae y Grist"></a><br>El Focus de McRae |
+|  |  |
+| :---: | :---: |
+| <a href="screenshots/gameplay.png"><img src="screenshots/gameplay.png" width="380" alt="Gameplay: Focus WRC en tramo de tierra con HUD de tiempos"></a><br>Gameplay (pack v1.6) | <a href="screenshots/screenshot-1.png"><img src="screenshots/screenshot-1.png" width="380" alt="Tramo de bosque con HUD de tiempos y notas"></a><br>Tramo de bosque |
+| <a href="screenshots/screenshot-2.png"><img src="screenshots/screenshot-2.png" width="380" alt="Tramo de nieve al atardecer"></a><br>Nieve al atardecer | <a href="screenshots/screenshot-3.png"><img src="screenshots/screenshot-3.png" width="380" alt="Ford Focus WRC de McRae y Grist"></a><br>El Focus de McRae |
 
-Capturas del juego original de Codemasters (vía Gameverse, Intensive Gaming Diary y Traxion); la portada de arriba es el artwork del paquete. No son capturas del port en consola.
+La captura de gameplay viene en el pack v1.6 del port; las otras tres son del juego original de Codemasters (vía Gameverse, Intensive Gaming Diary y Traxion) y la portada de arriba es el artwork del paquete.
 
 ## ✨ Qué trae
 
@@ -49,7 +50,7 @@ Botones según etiquetas Nintendo (revertir con `conf/no-swap-buttons`).
 - [ESTADO.md](ESTADO.md) — estado, hashes y qué queda sin probar
 - [README-port.md](README-port.md) — readme del paquete tal cual va en el zip
 - [docs/post-telegram.md](docs/post-telegram.md) — post del canal
-- `patches/` — parche del renderer GLES3/fbdev
+- [`parches-codigo/`](parches-codigo/README.md) — parches completos v1.6: `0001` juego (GLES3/fbdev + controles + pantallas de nombre) y `0002` SDL3 (evdev en pads integrados)
 - `package/` — lanzador y metadatos, sin binarios ni datos del juego
 
 ## ⚠️ Limitaciones honestas

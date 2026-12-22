@@ -1,4 +1,4 @@
-# OpenCMR2 — cómo se ha hecho
+# OpenCMR2 — cómo se ha hecho (v1 → v1.6)
 
 Spike de la noche del 2026-12-21: regalo de Navidad para un amigo de
 Smok. **Sin probar en RG real** al entregar; host solo prueba que
@@ -28,7 +28,9 @@ traduce contexto core 3.3, y SDL3 no tiene driver fbdev para la Mali
 
 La Mali-G31 hace GLES 3.2, y el renderer GL de OpenCMR2 ya es casi
 GLES3: UBO, VAO, samplers, FBO/blit, fence sync y MapBufferRange son
-GLES 3.0. Parche en `opencmr2-gles3-fbdev.patch` (2 archivos):
+GLES 3.0. Parche completo y actual en
+`parches-codigo/0001-opencmr2-portmaster-gles3-fbdev-controles.patch`
+(6 archivos; esta sección detalla los 2 gráficos):
 
 - `src/CMakeLists.txt`: SPIRV-Cross traduce los shaders a
   `--version 300 --es` (GLSL ES 3.00) en vez de GLSL 330; se conservan
@@ -314,17 +316,44 @@ EXPERIMENTAL retirada del launcher. SHA-256 zip final:
 `2d04935c453d876eca2884c9761a6af6535a3b4261e534479beccb104b3ed566`.
 ROCKNIX sin probar.
 
-## v1.6 (2026-12-22) — pantalla de nombre y portada nueva
+## v1.6 (2026-12-22): pantalla de nombre pedía Intro
 
-La pantalla de nombre del conductor pedía Intro, que en la consola no
-existe como tal. La v1.6 lo arregla: con la etiqueta de 3 letras
-completa, **A** acepta desde cualquier posición, y **Start** hace de
-Intro/fin en las dos pantallas de nombre (etiqueta y nombre largo).
-Portada nueva tipo cover azul con el coche (también `cover.png` y
-`screenshot.png` en raíz y carpeta del paquete).
+Fotos de Smok en RG: creando conductor, etiqueta de 3 letras «gab»
+introducida con cruceta/A, pero el pie dice «pulsa Intro para confirmar»
+y no hay Intro en el mando; en la página de controles «Aceptar» sale sin
+asignación visible (menu_confirm no es acción remapeable de esa página).
+En el código, A sobre la entrada «fin» (`_` en la fila
+`uvwxyz. <_`, `FrontendProfile_PickNameCharacter`) ya aceptaba, pero con
+la etiqueta completa A en cualquier otra posición solo daba sonido de
+error y había que cazar «fin» con el cursor.
 
-Zip final v1.6 a autoinstall, sin este documento dentro (va en el
-repo). SHA-256: `cb518412c7f781d75fa8ae8c180e0a80cff47ecc0e8c81af059cc4f7b26cc7ee`,
-MD5 `c41f8cd09cf54f9ccdd11e74bcb6b957`. Confirmado en RG40XX H/Knulli
-(controles v1.5 + arreglo de nombre v1.6); ROCKNIX sin probar y el
-multijugador LAN no consta probado entre consolas.
+Arreglo v1.6 (recompilado solo el juego, `game/FrontendScreens.cpp`):
+1. Etiqueta completa (3 letras) + A en cualquier posición salvo «borr»:
+   acepta, como Intro.
+2. En las dos pantallas de nombre (etiqueta y nombre largo/rename),
+   **Start hace de Intro**: `FrontendMenu_UpdateAndSwitchActive` mueve el
+   cursor a «fin» (fila 2, columna 9) y sintetiza el bit de confirmar
+   0x10 cuando llega el bit de pausa (1<<INPUT_PAUSE). B sigue siendo
+   volver; «borr» en pantalla borra letra.
+3. Cover del juego: el azul original que Smok pasó tal cual
+   (`cover-azul-opencmr2.png`, SHA-256
+   `5444dc0ef21318d2987173e4d4571eb2d40fbb98b1f08b890e9096c6baf2f679`),
+   sin tocar, en raíz del zip y en `opencmr2/cover.png`. No regenerarlo
+   ni sustituirlo: Smok lo corrigió expresamente el 2026-12-22.
+
+Controles de la foto, confirmados tal cual en la config del juego:
+izquierda/derecha stick izquierdo o cruceta, acelerar RT/RB, frenar
+LT/LB, freno de mano A, subir marcha RB, bajar LB, cámara Y, vista
+atrás B, pausa Start/Select, aceptar A.
+
+Verificado: rebuild aarch64, `bash -n`, JSON, `unzip -t` en completa y
+parche v1.5→v1.6, ejecutables en zip, cero symlinks, sin COMO-SE-HIZO
+en el zip jugable, cover exacto en raíz y carpeta (hash comprobado
+contra el archivo de Smok), layout simulado `ports/`.
+Smok confirmó el 2026-12-22 «los controles bien» y pidió el MD para
+publicar solo con la versión final completa (sin mención del parche):
+post **SE PUEDE PUBLICAR** v1.6. ROCKNIX sin probar; nada subido.
+SHA-256 completa v1.6 a autoinstall:
+`cb518412c7f781d75fa8ae8c180e0a80cff47ecc0e8c81af059cc4f7b26cc7ee`;
+parche v1.5→v1.6 encima de `ports/` (existe, no va en el post):
+`2a82f4d8ac23ad647c75f18941967490b82b8e3e600568aae581e62aa53d8cc5`.
