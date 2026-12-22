@@ -64,4 +64,4 @@ Botones según etiquetas Nintendo (revertir con `conf/no-swap-buttons`).
 
 Código OpenCMR2 GPL-3.0 (licencia en `package/opencmr2/licenses/`), SDL3 zlib. Assets de Codemasters: nunca en el zip ni en este repo, BYOF con tu copia original. Port no oficial, sin afiliación con Codemasters ni con el proyecto OpenCMR2.
 
-SHA-256 de `opencmr2-v1.6.zip`: `cb518412c7f781d75fa8ae8c180e0a80cff47ecc0e8c81af059cc4f7b26cc7ee`
+SHA-256 de `opencmr2-v1.6.zip`: `de669f445d00de6f9d6f157916c4281afbba60ed37a9819b711066f3cfd2306a`
