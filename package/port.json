@@ -1,0 +1,36 @@
+{
+    "attr": {
+        "arch": [
+            "aarch64"
+        ],
+        "desc": "OpenCMR2 v1.6 BYOF (22-12-2026). Colin McRae Rally 2.0 native from decompilation, in Spanish, gamepad and LAN. Bring your own PC installation into opencmr2/gamedata (Game, FrontEnd, Sounds, CountrySpecific, SetupRep). Renderer patched from OpenGL 3.3 to GLES 3.0 on Mali fbdev EGL, own SDL3 (dummy video, evdev gamepad, ALSA) with SDL2 evdev button order. Code GPL-3.0. Confirmed on RG40XX H/Knulli: starts, videos, menus, image, sound and controls working.",
+        "genres": [
+            "racing",
+            "sports"
+        ],
+        "image": {
+            "covers": [
+                "cover.png"
+            ],
+            "screenshot": "screenshot.png",
+            "thumbnail": null,
+            "video": null
+        },
+        "inst": "BYOF: copy your original PC installation folders into ports/opencmr2/gamedata, then copy the zip to the PortMaster autoinstall folder.",
+        "porter": [
+            "Smok"
+        ],
+        "reqs": [],
+        "rtr": true,
+        "runtime": null,
+        "title": "OpenCMR2 (Colin McRae Rally 2.0)",
+        "exp": false
+    },
+    "items": [
+        "OpenCMR2.sh",
+        "opencmr2"
+    ],
+    "items_opt": null,
+    "name": "opencmr2-v1.6.zip",
+    "version": 4
+}

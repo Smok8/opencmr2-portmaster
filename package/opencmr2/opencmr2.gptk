@@ -1,0 +1,33 @@
+[config]
+deadzone_triggers = 3000
+
+[controls]
+# Mando nativo SDL3: sin mapeos de teclado duplicados.
+# gptokeyb queda solo para el combo Select+Start de salida y NO captura
+# el mando en exclusiva (eso dejaba a SDL sin eventos en la v1.1).
+exclusive = false
+back = ""
+start = ""
+guide = ""
+a = ""
+b = ""
+x = ""
+y = ""
+l1 = ""
+l2 = ""
+l3 = ""
+r1 = ""
+r2 = ""
+r3 = ""
+up = ""
+down = ""
+left = ""
+right = ""
+left_analog_up = ""
+left_analog_down = ""
+left_analog_left = ""
+left_analog_right = ""
+right_analog_up = ""
+right_analog_down = ""
+right_analog_left = ""
+right_analog_right = ""

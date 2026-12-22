@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gameList>
+  <game>
+    <path>./OpenCMR2.sh</path>
+    <name>OpenCMR2 (Colin McRae Rally 2.0)</name>
+    <desc>Colin McRae Rally 2.0 nativo desde la descompilación, en español, con mando y multijugador LAN. BYOF: copia tu instalación PC original en opencmr2/gamedata (Game, FrontEnd, Sounds, CountrySpecific y SetupRep).</desc>
+    <releasedate>20000616T000000</releasedate>
+    <developer>Codemasters / proyecto OpenCMR2</developer>
+    <publisher>Codemasters</publisher>
+    <genre>Racing</genre>
+    <players>1-8</players>
+    <image>./opencmr2/cover.png</image>
+  </game>
+</gameList>

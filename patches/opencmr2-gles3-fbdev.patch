@@ -1,0 +1,670 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index c3c896c..7fad11c 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -155,12 +155,12 @@ foreach(shader IN LISTS SHADER_SOURCES)
+             set(interface in)
+         endif()
+         set(renames)
+-        foreach(location RANGE 5)
++        foreach(location RANGE 6)  # RG/GLES: location 6 (eye position) too; ES strips layout locations on varyings, so names must match
+             list(APPEND renames --rename-interface-variable ${interface} ${location} varying${location})
+         endforeach()
+         add_custom_command(
+             OUTPUT ${glsl}
+-            COMMAND ${SPIRV_CROSS} --version 330 --no-es --no-420pack-extension --flip-vert-y --fixup-clipspace
++            COMMAND ${SPIRV_CROSS} --version 300 --es --flip-vert-y --fixup-clipspace
+                 ${renames} --output ${glsl} ${output}
+             DEPENDS ${output}
+             COMMENT "Translating shader ${shader} to GLSL 330")
+diff --git a/src/input/input_sdl.cpp b/src/input/input_sdl.cpp
+index 7d0946f..a5258ac 100644
+--- a/src/input/input_sdl.cpp
++++ b/src/input/input_sdl.cpp
+@@ -155,7 +155,14 @@ void EnsureInit()
+     // joystick input while no window has the keyboard focus, which under
+     // gamescope (Steam Deck Game Mode) can be the whole session.
+     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+-    SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC);
++    // PortMaster/RG: if haptic init fails, SDL_InitSubSystem quits the
++    // joystick subsystem too and no controller is ever enumerated (the
++    // v1.1 RG log had no "controller:" line at all). Retry without it.
++    if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC)) {
++        Sys_Log("controllers: init with haptic failed (%s), retrying without", SDL_GetError());
++        if (!SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD))
++            Sys_Log("controllers: joystick init failed: %s", SDL_GetError());
++    }
+     s_initialised = true;
+ #ifdef __ANDROID__
+     s_touchOnly = AndroidTouchOnly();
+@@ -388,6 +395,11 @@ void ScanJoysticks()
+         count = 0;
+     std::vector<SDL_JoystickID> present(ids, ids + count);
+     SDL_free(ids);
++    static int s_lastCount = -1;
++    if (count != s_lastCount) {
++        Sys_Log("controllers: SDL enumerates %d joystick(s)", count);
++        s_lastCount = count;
++    }
+     for (InputDevice &device : s_devices)
+         if (device.id != 0 && std::find(present.begin(), present.end(), device.id) == present.end())
+             Close(device);
+diff --git a/src/platform/sys.cpp b/src/platform/sys.cpp
+index 67edfd2..654c3d5 100644
+--- a/src/platform/sys.cpp
++++ b/src/platform/sys.cpp
+@@ -1262,6 +1262,9 @@ extern "C" void Sys_ShowCursor(BOOL show)
+ 
+ extern "C" void Sys_GetDesktopSize(int *width, int *height)
+ {
++    // RG/PortMaster: SDL dummy reports 1024x768; the real panel is in env.
++    const char *pw = SDL_getenv("OPENCMR2_PANEL_WIDTH"), *ph = SDL_getenv("OPENCMR2_PANEL_HEIGHT");
++    if (pw && ph && atoi(pw) > 0 && atoi(ph) > 0) { *width = atoi(pw); *height = atoi(ph); return; }
+     SDL_DisplayID display = s_window ? SDL_GetDisplayForWindow(s_window) : SDL_GetPrimaryDisplay();
+     const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(display);
+     // In pixels: a scaled desktop (Wayland, macOS) gives its size in points,
+diff --git a/src/render/gfx_gl.cpp b/src/render/gfx_gl.cpp
+index 69b7bfe..92d6860 100644
+--- a/src/render/gfx_gl.cpp
++++ b/src/render/gfx_gl.cpp
+@@ -15,10 +15,242 @@
+ 
+ #include "shaders_spirv.h"
+ 
+-// Declarations only: every function is loaded through SDL (Gl::Load), and
+-// these give the types of its pointers.
+-#define GL_GLEXT_PROTOTYPES
+-#include <SDL3/SDL_opengl.h>
++// PortMaster/RG: GLES 3.0 on the Mali fbdev EGL blob instead of desktop
++// OpenGL 3.3. Minimal declarations; functions load via eglGetProcAddress.
++#include <dlfcn.h>
++#include <stdint.h>
++#include <stdlib.h>
++typedef unsigned int GLenum; typedef unsigned char GLboolean; typedef unsigned int GLbitfield;
++typedef signed char GLbyte; typedef short GLshort; typedef int GLint; typedef int GLsizei;
++typedef unsigned char GLubyte; typedef unsigned short GLushort; typedef unsigned int GLuint;
++typedef float GLfloat; typedef float GLclampf; typedef double GLdouble; typedef char GLchar;
++typedef intptr_t GLintptr; typedef intptr_t GLsizeiptr; typedef struct __GLsync *GLsync;
++#define GL_FALSE 0
++#define GL_TRUE 1
++#define GL_POINTS 0x0000
++#define GL_LINES 0x0001
++#define GL_LINE_STRIP 0x0003
++#define GL_TRIANGLES 0x0004
++#define GL_TRIANGLE_STRIP 0x0005
++#define GL_DEPTH_BUFFER_BIT 0x0100
++#define GL_STENCIL_BUFFER_BIT 0x0400
++#define GL_COLOR_BUFFER_BIT 0x4000
++#define GL_NEVER 0x0200
++#define GL_LESS 0x0201
++#define GL_EQUAL 0x0202
++#define GL_LEQUAL 0x0203
++#define GL_GREATER 0x0204
++#define GL_NOTEQUAL 0x0205
++#define GL_GEQUAL 0x0206
++#define GL_ALWAYS 0x0207
++#define GL_ZERO 0
++#define GL_ONE 1
++#define GL_SRC_COLOR 0x0300
++#define GL_ONE_MINUS_SRC_COLOR 0x0301
++#define GL_SRC_ALPHA 0x0302
++#define GL_ONE_MINUS_SRC_ALPHA 0x0303
++#define GL_DST_ALPHA 0x0304
++#define GL_ONE_MINUS_DST_ALPHA 0x0305
++#define GL_DST_COLOR 0x0306
++#define GL_ONE_MINUS_DST_COLOR 0x0307
++#define GL_SRC_ALPHA_SATURATE 0x0308
++#define GL_FRONT 0x0404
++#define GL_BACK 0x0405
++#define GL_CULL_FACE 0x0B44
++#define GL_BLEND 0x0BE2
++#define GL_SCISSOR_TEST 0x0C11
++#define GL_DEPTH_TEST 0x0B71
++#define GL_CCW 0x0901
++#define GL_UNPACK_ALIGNMENT 0x0CF5
++#define GL_PACK_ALIGNMENT 0x0D05
++#define GL_MAX_TEXTURE_SIZE 0x0D33
++#define GL_UNSIGNED_BYTE 0x1401
++#define GL_UNSIGNED_SHORT 0x1403
++#define GL_FLOAT 0x1406
++#define GL_RGBA 0x1908
++#define GL_BGRA 0x80E1
++#define GL_RGBA8 0x8058
++#define GL_DEPTH24_STENCIL8 0x88F0
++#define GL_TEXTURE_2D 0x0DE1
++#define GL_TEXTURE_CUBE_MAP 0x8513
++#define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
++#define GL_TEXTURE_MAG_FILTER 0x2800
++#define GL_TEXTURE_MIN_FILTER 0x2801
++#define GL_TEXTURE_WRAP_S 0x2802
++#define GL_TEXTURE_WRAP_T 0x2803
++#define GL_TEXTURE_WRAP_R 0x8072
++#define GL_TEXTURE_MAX_LEVEL 0x813D
++#define GL_NEAREST 0x2600
++#define GL_LINEAR 0x2601
++#define GL_NEAREST_MIPMAP_NEAREST 0x2700
++#define GL_LINEAR_MIPMAP_NEAREST 0x2701
++#define GL_NEAREST_MIPMAP_LINEAR 0x2702
++#define GL_LINEAR_MIPMAP_LINEAR 0x2703
++#define GL_REPEAT 0x2901
++#define GL_CLAMP_TO_EDGE 0x812F
++#define GL_MIRRORED_REPEAT 0x8370
++#define GL_TEXTURE0 0x84C0
++#define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT 0x83F1
++#define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT 0x83F3
++#define GL_ARRAY_BUFFER 0x8892
++#define GL_ELEMENT_ARRAY_BUFFER 0x8893
++#define GL_PIXEL_PACK_BUFFER 0x88EB
++#define GL_STATIC_DRAW 0x88E4
++#define GL_STREAM_DRAW 0x88E0
++#define GL_STREAM_READ 0x88E1
++#define GL_UNIFORM_BUFFER 0x8A11
++#define GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT 0x8A34
++#define GL_MAP_READ_BIT 0x0001
++#define GL_FRAGMENT_SHADER 0x8B30
++#define GL_VERTEX_SHADER 0x8B31
++#define GL_COMPILE_STATUS 0x8B81
++#define GL_LINK_STATUS 0x8B82
++#define GL_RENDERBUFFER 0x8D41
++#define GL_FRAMEBUFFER 0x8D40
++#define GL_DRAW_FRAMEBUFFER 0x8CA9
++#define GL_COLOR_ATTACHMENT0 0x8CE0
++#define GL_DEPTH_STENCIL_ATTACHMENT 0x821A
++#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
++#define GL_SYNC_FLUSH_COMMANDS_BIT 0x00000001
++#define GL_SYNC_GPU_COMMANDS_COMPLETE 0x9117
++#define GL_ALREADY_SIGNALED 0x911A
++#define GL_CONDITION_SATISFIED 0x911C
++#define GL_MAJOR_VERSION 0x821B
++#define GL_MINOR_VERSION 0x821C
++#define GL_NUM_EXTENSIONS 0x821D
++#define GL_EXTENSIONS 0x1F03
++#define GL_RENDERER 0x1F01
++#define GL_VERSION 0x1F02
++#define GL_NO_ERROR 0
++#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
++#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
++// EGL (fbdev blob) minimal
++typedef void *EGLDisplay; typedef void *EGLConfig; typedef void *EGLSurface; typedef void *EGLContext;
++typedef int EGLint; typedef unsigned int EGLBoolean; typedef void *EGLNativeWindowType;
++#define EGL_DEFAULT_DISPLAY ((EGLDisplay)0)
++#define EGL_NO_CONTEXT ((EGLContext)0)
++#define EGL_NO_SURFACE ((EGLSurface)0)
++#define EGL_RED_SIZE 0x3024
++#define EGL_GREEN_SIZE 0x3023
++#define EGL_BLUE_SIZE 0x3022
++#define EGL_ALPHA_SIZE 0x3021
++#define EGL_DEPTH_SIZE 0x3025
++#define EGL_STENCIL_SIZE 0x3026
++#define EGL_SURFACE_TYPE 0x3033
++#define EGL_WINDOW_BIT 0x0004
++#define EGL_RENDERABLE_TYPE 0x3040
++#define EGL_OPENGL_ES3_BIT 0x0040
++#define EGL_CONTEXT_CLIENT_VERSION 0x3098
++#define EGL_NONE 0x3038
++struct FbdevWindow { unsigned short width; unsigned short height; };
++static void *g_eglLib = nullptr;
++static FbdevWindow g_fbdevWindow = {640, 480};
++static EGLDisplay g_eglDisplay = nullptr;
++static EGLSurface g_eglSurface = nullptr;
++static EGLContext g_eglContext = nullptr;
++static int g_panelWidth = 640, g_panelHeight = 480;
++template <typename T> static T EglSym(const char *name) {
++    if (!g_eglLib) g_eglLib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
++    return g_eglLib ? (T)dlsym(g_eglLib, name) : nullptr;
++}
++static bool CreateFbdevEgl()
++{
++    const char *w = getenv("OPENCMR2_PANEL_WIDTH"), *h = getenv("OPENCMR2_PANEL_HEIGHT");
++    if (w) g_panelWidth = atoi(w);
++    if (h) g_panelHeight = atoi(h);
++    g_fbdevWindow = {(unsigned short)g_panelWidth, (unsigned short)g_panelHeight};
++    auto getDisplay = EglSym<EGLDisplay (*)(EGLNativeWindowType)>("eglGetDisplay");
++    auto initialize = EglSym<EGLBoolean (*)(EGLDisplay, EGLint *, EGLint *)>("eglInitialize");
++    auto bindApi = EglSym<EGLBoolean (*)(EGLint)>("eglBindAPI");
++    auto chooseConfig = EglSym<EGLBoolean (*)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *)>("eglChooseConfig");
++    auto createContext = EglSym<EGLContext (*)(EGLDisplay, EGLConfig, EGLContext, const EGLint *)>("eglCreateContext");
++    auto createWindowSurface = EglSym<EGLSurface (*)(EGLDisplay, EGLConfig, EGLNativeWindowType, const EGLint *)>("eglCreateWindowSurface");
++    auto makeCurrent = EglSym<EGLBoolean (*)(EGLDisplay, EGLSurface, EGLSurface, EGLContext)>("eglMakeCurrent");
++    auto getError = EglSym<EGLint (*)()>("eglGetError");
++    if (!getDisplay || !initialize || !chooseConfig || !createContext || !createWindowSurface || !makeCurrent) {
++        Sys_Log("gfx: libEGL.so.1 missing symbols");
++        return false;
++    }
++    g_eglDisplay = getDisplay(EGL_DEFAULT_DISPLAY);
++    EGLint major = 0, minor = 0;
++    if (!g_eglDisplay || !initialize(g_eglDisplay, &major, &minor)) {
++        Sys_Log("gfx: eglInitialize failed 0x%x", getError ? getError() : 0);
++        return false;
++    }
++    if (bindApi) bindApi(0x30A0); // EGL_OPENGL_ES_API
++    const EGLint configAttribs[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
++                                    EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
++                                    EGL_DEPTH_SIZE, 0, EGL_STENCIL_SIZE, 0, EGL_NONE};
++    EGLConfig config = nullptr; EGLint numConfigs = 0;
++    if (!chooseConfig(g_eglDisplay, configAttribs, &config, 1, &numConfigs) || numConfigs < 1) {
++        Sys_Log("gfx: no GLES3 EGL config 0x%x", getError ? getError() : 0);
++        return false;
++    }
++    const EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
++    g_eglContext = createContext(g_eglDisplay, config, EGL_NO_CONTEXT, contextAttribs);
++    g_eglSurface = createWindowSurface(g_eglDisplay, config, (EGLNativeWindowType)&g_fbdevWindow, nullptr);
++    if (!g_eglContext || !g_eglSurface || !makeCurrent(g_eglDisplay, g_eglSurface, g_eglSurface, g_eglContext)) {
++        Sys_Log("gfx: EGL fbdev context/surface failed 0x%x", getError ? getError() : 0);
++        return false;
++    }
++    Sys_Log("gfx: EGL %d.%d fbdev %dx%d GLES3", major, minor, g_panelWidth, g_panelHeight);
++    return true;
++}
++static void SwapFbdevEgl()
++{
++    auto swapBuffers = EglSym<EGLBoolean (*)(EGLDisplay, EGLSurface)>("eglSwapBuffers");
++    if (swapBuffers && g_eglDisplay && g_eglSurface) swapBuffers(g_eglDisplay, g_eglSurface);
++}
++
++
++
++extern "C" {
++const GLubyte *glGetString(GLenum); const GLubyte *glGetStringi(GLenum, GLuint);
++void glGetIntegerv(GLenum, GLint *); void glGetFloatv(GLenum, GLfloat *); GLenum glGetError(void);
++void glEnable(GLenum); void glDisable(GLenum); void glViewport(GLint, GLint, GLsizei, GLsizei);
++void glScissor(GLint, GLint, GLsizei, GLsizei); void glDepthRangef(GLclampf, GLclampf);
++void glClearColor(GLclampf, GLclampf, GLclampf, GLclampf); void glClearDepthf(GLclampf);
++void glClear(GLbitfield); void glColorMask(GLboolean, GLboolean, GLboolean, GLboolean);
++void glDepthMask(GLboolean); void glDepthFunc(GLenum); void glBlendFunc(GLenum, GLenum);
++void glCullFace(GLenum); void glFrontFace(GLenum); void glPixelStorei(GLenum, GLint);
++void glReadPixels(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *); void glFinish(void);
++void glGenTextures(GLsizei, GLuint *); void glDeleteTextures(GLsizei, const GLuint *);
++void glBindTexture(GLenum, GLuint); void glActiveTexture(GLenum);
++void glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *);
++void glTexSubImage2D(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *);
++void glCompressedTexImage2D(GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const void *);
++void glTexParameteri(GLenum, GLenum, GLint);
++void glCopyTexSubImage2D(GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
++void glGenSamplers(GLsizei, GLuint *); void glDeleteSamplers(GLsizei, const GLuint *);
++void glBindSampler(GLuint, GLuint); void glSamplerParameteri(GLuint, GLenum, GLint);
++void glSamplerParameterf(GLuint, GLenum, GLfloat);
++void glGenBuffers(GLsizei, GLuint *); void glDeleteBuffers(GLsizei, const GLuint *);
++void glBindBuffer(GLenum, GLuint); void glBufferData(GLenum, GLsizeiptr, const void *, GLenum);
++void glBindBufferRange(GLenum, GLuint, GLuint, GLintptr, GLsizeiptr);
++void *glMapBufferRange(GLenum, GLintptr, GLsizeiptr, GLbitfield); GLboolean glUnmapBuffer(GLenum);
++void glGenVertexArrays(GLsizei, GLuint *); void glDeleteVertexArrays(GLsizei, const GLuint *);
++void glBindVertexArray(GLuint); void glEnableVertexAttribArray(GLuint);
++void glVertexAttribPointer(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *);
++void glDrawArrays(GLenum, GLint, GLsizei); void glDrawElements(GLenum, GLsizei, GLenum, const void *);
++void glGenFramebuffers(GLsizei, GLuint *); void glDeleteFramebuffers(GLsizei, const GLuint *);
++void glBindFramebuffer(GLenum, GLuint);
++void glFramebufferTexture2D(GLenum, GLenum, GLenum, GLuint, GLint);
++void glFramebufferRenderbuffer(GLenum, GLenum, GLenum, GLuint);
++GLenum glCheckFramebufferStatus(GLenum);
++void glBlitFramebuffer(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
++void glGenRenderbuffers(GLsizei, GLuint *); void glDeleteRenderbuffers(GLsizei, const GLuint *);
++void glBindRenderbuffer(GLenum, GLuint); void glRenderbufferStorage(GLenum, GLenum, GLsizei, GLsizei);
++GLuint glCreateShader(GLenum); void glShaderSource(GLuint, GLsizei, const GLchar *const *, const GLint *);
++void glCompileShader(GLuint); void glGetShaderiv(GLuint, GLenum, GLint *);
++void glGetShaderInfoLog(GLuint, GLsizei, GLsizei *, GLchar *); void glDeleteShader(GLuint);
++GLuint glCreateProgram(void); void glAttachShader(GLuint, GLuint); void glLinkProgram(GLuint);
++void glGetProgramiv(GLuint, GLenum, GLint *); void glGetProgramInfoLog(GLuint, GLsizei, GLsizei *, GLchar *);
++void glDeleteProgram(GLuint); void glUseProgram(GLuint);
++GLuint glGetUniformBlockIndex(GLuint, const GLchar *); void glUniformBlockBinding(GLuint, GLuint, GLuint);
++GLint glGetUniformLocation(GLuint, const GLchar *); void glUniform1i(GLint, GLint);
++GLsync glFenceSync(GLenum, GLbitfield); GLenum glClientWaitSync(GLsync, GLbitfield, uint64_t);
++void glDeleteSync(GLsync);
++}
+ 
+ #include <math.h>
+ #include <string.h>
+@@ -33,14 +265,14 @@ namespace {
+ 
+ #define GL_FUNCTIONS(X)                                                                                         \
+     X(GetString) X(GetStringi) X(GetIntegerv) X(GetFloatv) X(GetError) X(Enable) X(Disable) X(Viewport) X(Scissor)          \
+-    X(DepthRange) X(ClearColor) X(ClearDepth) X(Clear) X(ColorMask) X(DepthMask) X(DepthFunc) X(BlendFunc)    \
++    X(DepthRangef) X(ClearColor) X(ClearDepthf) X(Clear) X(ColorMask) X(DepthMask) X(DepthFunc) X(BlendFunc)    \
+     X(CullFace) X(FrontFace) X(PixelStorei) X(ReadPixels) X(Finish)                                           \
+     X(GenTextures) X(DeleteTextures) X(BindTexture) X(ActiveTexture) X(TexImage2D) X(TexSubImage2D)           \
+-    X(CompressedTexImage2D) X(TexParameteri) X(GetTexImage) X(CopyTexSubImage2D)                              \
++    X(CompressedTexImage2D) X(TexParameteri) X(CopyTexSubImage2D) X(DrawElements)                              \
+     X(GenSamplers) X(DeleteSamplers) X(BindSampler) X(SamplerParameteri) X(SamplerParameterf)                 \
+     X(GenBuffers) X(DeleteBuffers) X(BindBuffer) X(BufferData) X(BindBufferRange) X(MapBufferRange)           \
+     X(UnmapBuffer) X(GenVertexArrays) X(DeleteVertexArrays) X(BindVertexArray) X(EnableVertexAttribArray)      \
+-    X(VertexAttribPointer) X(DrawArrays) X(DrawElementsBaseVertex)                                             \
++    X(VertexAttribPointer) X(DrawArrays)                                             \
+     X(GenFramebuffers) X(DeleteFramebuffers) X(BindFramebuffer) X(FramebufferTexture2D)                        \
+     X(FramebufferRenderbuffer) X(CheckFramebufferStatus) X(BlitFramebuffer) X(GenRenderbuffers)                \
+     X(DeleteRenderbuffers) X(BindRenderbuffer) X(RenderbufferStorage)                                          \
+@@ -57,12 +289,12 @@ struct Gl {
+     bool Load()
+     {
+         bool ok = true;
+-#define LOAD_GL_FUNCTION(name)                                                                                           \
+-    name = (decltype(name))SDL_GL_GetProcAddress("gl" #name);                                                   \
+-    if (name == nullptr) {                                                                                      \
+-        Sys_Log("gfx: OpenGL has no gl" #name);                                                                 \
+-        ok = false;                                                                                             \
+-    }
++#define LOAD_GL_FUNCTION(name) \
++    { auto getProc = EglSym<void *(*)(const char *)>("eglGetProcAddress"); \
++      name = getProc ? (decltype(name))getProc("gl" #name) : nullptr; \
++      if (!name) { void *gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_GLOBAL); \
++                   if (gles) name = (decltype(name))dlsym(gles, "gl" #name); } } \
++    if (name == nullptr) { Sys_Log("gfx: GLES has no gl" #name); ok = false; }
+         GL_FUNCTIONS(LOAD_GL_FUNCTION)
+ #undef LOAD_GL_FUNCTION
+         return ok;
+@@ -205,7 +437,7 @@ struct DrawUniforms {
+ 
+ struct Executor : GfxExecutor {
+     SDL_Window *window = nullptr;
+-    SDL_GLContext context = nullptr;
++    bool context = false;
+     GLuint program3d = 0, programTL = 0;
+     GLuint vertexArray = 0, vertexBuffer = 0, indexBuffer = 0, uniformBuffer = 0;
+     GLuint backFramebuffer = 0, backColor = 0, backDepth = 0;
+@@ -246,7 +478,7 @@ struct Executor : GfxExecutor {
+ 
+     ~Executor() override
+     {
+-        if (context == nullptr)
++        if (!context)
+             return;
+         for (auto &s : samplers)
+             gl.DeleteSamplers(1, &s.second);
+@@ -264,7 +496,6 @@ struct Executor : GfxExecutor {
+             if (r.fence != nullptr)
+                 gl.DeleteSync(r.fence);
+         }
+-        SDL_GL_DestroyContext(context);
+     }
+ 
+     // ---- device ----
+@@ -336,10 +567,10 @@ struct Executor : GfxExecutor {
+         gl.BindTexture(target, texture);
+         if (target == GL_TEXTURE_CUBE_MAP) {
+             for (int face = 0; face < 6; face++)
+-                gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA8, 1, 1, 0, GL_BGRA, GL_UNSIGNED_BYTE,
++                gl.TexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                               &white);
+         } else {
+-            gl.TexImage2D(target, 0, GL_RGBA8, 1, 1, 0, GL_BGRA, GL_UNSIGNED_BYTE, &white);
++            gl.TexImage2D(target, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
+         }
+         gl.TexParameteri(target, GL_TEXTURE_MAX_LEVEL, 0);
+         return texture;
+@@ -352,20 +583,18 @@ struct Executor : GfxExecutor {
+             Sys_Log("gfx: no window");
+             return false;
+         }
+-        context = SDL_GL_CreateContext(window);
+-        if (context == nullptr) {
+-            Sys_Log("gfx: no OpenGL 3.3 context: %s", SDL_GetError());
++        if (!CreateFbdevEgl())
+             return false;
+-        }
++        context = true;
+         if (!gl.Load())
+             return false;
+         GLint major = 0, minor = 0;
+         gl.GetIntegerv(GL_MAJOR_VERSION, &major);
+         gl.GetIntegerv(GL_MINOR_VERSION, &minor);
+-        Sys_Log("gfx: OpenGL %d.%d, %s (%s)", (int)major, (int)minor, (const char *)gl.GetString(GL_RENDERER),
++        Sys_Log("gfx: GLES %d.%d, %s (%s)", (int)major, (int)minor, (const char *)gl.GetString(GL_RENDERER),
+                 (const char *)gl.GetString(GL_VERSION));
+-        if (major < 3 || (major == 3 && minor < 3)) {
+-            Sys_Log("gfx: OpenGL 3.3 is needed");
++        if (major < 3) {
++            Sys_Log("gfx: GLES 3.0 is needed");
+             return false;
+         }
+         anisotropy = Platform_GetSettingInt("video.anisotropy", 1);
+@@ -407,7 +636,7 @@ struct Executor : GfxExecutor {
+ 
+     bool SetVideoMode(int width, int height, bool fullscreen) override
+     {
+-        if (context == nullptr && !CreateDevice())
++        if (!context && !CreateDevice())
+             return false;
+         if (backFramebuffer == 0 || backWidth != width || backHeight != height) {
+             if (backFramebuffer == 0) {
+@@ -417,10 +646,10 @@ struct Executor : GfxExecutor {
+                 gl.GenRenderbuffers(1, &backDepth);
+             }
+             gl.BindTexture(GL_TEXTURE_2D, backdrop);
+-            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
++            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+             gl.BindTexture(GL_TEXTURE_2D, backColor);
+-            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
++            gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+             gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+             gl.BindRenderbuffer(GL_RENDERBUFFER, backDepth);
+             gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+@@ -517,6 +746,10 @@ struct Executor : GfxExecutor {
+             memcpy(dst, src, n * 4);
+             break;
+         }
++        // RG/GLES: upload as GL_RGBA (core) instead of GL_BGRA (extension);
++        // ConvertLevel output is BGRA-ordered, so swap R/B here. Bump too:
++        // its dst was pre-swapped for the BGRA upload.
++        for (size_t i = 0; i < n; i++) { uint8_t t = dst[i*4]; dst[i*4] = dst[i*4+2]; dst[i*4+2] = t; }
+     }
+ 
+     // Every level of every face of a texture from its CPU copy.
+@@ -536,16 +769,16 @@ struct Executor : GfxExecutor {
+                 int w = std::max(1, t->width >> m), h = std::max(1, t->height >> m);
+                 const std::vector<uint8_t> &cpu = t->levels[f][m];
+                 if (cpu.empty()) {
+-                    gl.TexImage2D(face, m, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
++                    gl.TexImage2D(face, m, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+                     continue;
+                 }
+                 ConvertLevel(t, g, cpu.data(), w, h, level);
+                 if (g->compressed)
+                     gl.CompressedTexImage2D(face, m, compressedFormat, w, h, 0, (GLsizei)level.size(), level.data());
+                 else if (g->specified)
+-                    gl.TexSubImage2D(face, m, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, level.data());
++                    gl.TexSubImage2D(face, m, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, level.data());
+                 else
+-                    gl.TexImage2D(face, m, GL_RGBA8, w, h, 0, GL_BGRA, GL_UNSIGNED_BYTE, level.data());
++                    gl.TexImage2D(face, m, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, level.data());
+             }
+         }
+         g->specified = true;
+@@ -564,7 +797,7 @@ struct Executor : GfxExecutor {
+     void DestroyTexture(GfxTexture *t) override
+     {
+         GlTexture *g = (GlTexture *)t->gpu;
+-        if (g == NULL || context == nullptr)
++        if (g == NULL || !context)
+             return;
+         gl.DeleteTextures(1, &g->texture);
+         gl.DeleteRenderbuffers(1, &g->depth);
+@@ -585,12 +818,20 @@ struct Executor : GfxExecutor {
+         if (g == NULL || t->format != GFX_FORMAT_BGRX8 && t->format != GFX_FORMAT_BGRA8)
+             return;
+         bool cube = (t->flags & GFX_TEXTURE_CUBE) != 0;
+-        gl.ActiveTexture(GL_TEXTURE0);
+-        gl.BindTexture(cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D, g->texture);
+-        InvalidateTextureBinding();
+-        for (int f = 0; f < (cube ? 6 : 1); f++)
+-            gl.GetTexImage(cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + f : GL_TEXTURE_2D, 0, GL_BGRA, GL_UNSIGNED_BYTE,
+-                           t->levels[f][0].data());
++        GLuint fbo = 0;
++        gl.GenFramebuffers(1, &fbo);
++        gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
++        for (int f = 0; f < (cube ? 6 : 1); f++) {
++            gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++                                    cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + f : GL_TEXTURE_2D, g->texture, 0);
++            if (gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
++                gl.ReadPixels(0, 0, t->width, t->height, GL_RGBA, GL_UNSIGNED_BYTE, t->levels[f][0].data());
++                uint8_t *px = t->levels[f][0].data();
++                for (size_t i = 0, n = (size_t)t->width * t->height; i < n; i++) { uint8_t tmp = px[i*4]; px[i*4] = px[i*4+2]; px[i*4+2] = tmp; }
++            }
++        }
++        gl.DeleteFramebuffers(1, &fbo);
++        bound.framebuffer = ~0u;
+     }
+ 
+     void InvalidateTextureBinding()
+@@ -982,7 +1223,7 @@ struct Executor : GfxExecutor {
+         GlVertexBuffer *g = (GlVertexBuffer *)b->gpu;
+         if (g == NULL)
+             return;
+-        if (context != nullptr) {
++        if (context) {
+             if (bound.vertices == g->buffer)
+                 bound.vertices = ~0u;
+             gl.DeleteBuffers(1, &g->buffer);
+@@ -993,25 +1234,27 @@ struct Executor : GfxExecutor {
+ 
+     // The vertex format of a buffer, from its start; draws give their first
+     // vertex.
+-    void BindVertices(GLuint buffer, bool transformed)
++    GLintptr boundVertexBase = -1;
++    void BindVertices(GLuint buffer, bool transformed, GLintptr base = 0)
+     {
+-        if (bound.vertices == buffer && bound.transformed == transformed)
++        if (bound.vertices == buffer && bound.transformed == transformed && boundVertexBase == base)
+             return;
++        boundVertexBase = base;
+         gl.BindBuffer(GL_ARRAY_BUFFER, buffer);
+         if (transformed) {
+             const GLsizei stride = sizeof(GfxTLVertex);
+-            gl.VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, (const void *)0);
+-            gl.VertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)16);
+-            gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)20);
+-            gl.VertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, stride, (const void *)24);
++            gl.VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, (const void *)(uintptr_t)(base + 0));
++            gl.VertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)(uintptr_t)(base + 16));
++            gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)(uintptr_t)(base + 20));
++            gl.VertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, stride, (const void *)(uintptr_t)(base + 24));
+         } else {
+             const GLsizei stride = sizeof(GfxVertex);
+-            gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (const void *)0);
+-            gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (const void *)12);
+-            gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)24);
+-            gl.VertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)28);
+-            gl.VertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, stride, (const void *)32);
+-            gl.VertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, stride, (const void *)40);
++            gl.VertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (const void *)(uintptr_t)(base + 0));
++            gl.VertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (const void *)(uintptr_t)(base + 12));
++            gl.VertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)(uintptr_t)(base + 24));
++            gl.VertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride, (const void *)(uintptr_t)(base + 28));
++            gl.VertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, stride, (const void *)(uintptr_t)(base + 32));
++            gl.VertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, stride, (const void *)(uintptr_t)(base + 40));
+         }
+         for (GLuint i = 0; i < (transformed ? 4u : 6u); i++)
+             gl.EnableVertexAttribArray(i);
+@@ -1037,7 +1280,7 @@ struct Executor : GfxExecutor {
+             memcpy(bound.viewport, v, sizeof(v));
+         }
+         if (bound.depthRange[0] != minZ || bound.depthRange[1] != maxZ) {
+-            gl.DepthRange(minZ, maxZ);
++            gl.DepthRangef(minZ, maxZ);
+             bound.depthRange[0] = minZ;
+             bound.depthRange[1] = maxZ;
+         }
+@@ -1107,7 +1350,7 @@ struct Executor : GfxExecutor {
+             mask |= GL_COLOR_BUFFER_BIT;
+         }
+         if (c.clearFlags & GFX_CLEAR_ZBUFFER) {
+-            gl.ClearDepth(c.clearZ);
++            gl.ClearDepthf(c.clearZ);
+             if (bound.depthWrite != 1) {
+                 gl.DepthMask(GL_TRUE);
+                 bound.depthWrite = 1;
+@@ -1125,7 +1368,7 @@ struct Executor : GfxExecutor {
+     void Execute(GfxFrame &frame, std::vector<GfxTexture *> &textures, GfxReadback &readback, bool present,
+                  bool vsync, bool stretch) override
+     {
+-        if (context == nullptr)
++        if (!context)
+             return;
+         for (const GfxDrawState &s : frame.states)
+             for (const GfxStageState &stage : s.stages)
+@@ -1198,11 +1441,12 @@ struct Executor : GfxExecutor {
+                 boundFragmentOffset = u.fragmentOffset;
+             }
+             BindTextures(s);
+-            BindVertices(c.buffer != NULL ? ((GlVertexBuffer *)c.buffer->gpu)->buffer : vertexBuffer, c.transformed);
+             GLint firstVertex = (GLint)(c.firstVertexByte / (c.transformed ? sizeof(GfxTLVertex) : sizeof(GfxVertex)));
++            BindVertices(c.buffer != NULL ? ((GlVertexBuffer *)c.buffer->gpu)->buffer : vertexBuffer, c.transformed,
++                         c.firstIndex != ~0u ? (GLintptr)c.firstVertexByte : 0);
+             if (c.firstIndex != ~0u)
+-                gl.DrawElementsBaseVertex(PrimitiveMode(c.primitive), (GLsizei)c.indexCount, GL_UNSIGNED_SHORT,
+-                                          (const void *)(uintptr_t)(c.firstIndex * 2), firstVertex);
++                gl.DrawElements(PrimitiveMode(c.primitive), (GLsizei)c.indexCount, GL_UNSIGNED_SHORT,
++                                (const void *)(uintptr_t)(c.firstIndex * 2));
+             else
+                 gl.DrawArrays(PrimitiveMode(c.primitive), firstVertex, (GLsizei)c.vertexCount);
+         }
+@@ -1223,7 +1467,7 @@ struct Executor : GfxExecutor {
+             Readback &r = FreeReadback(readback);
+             gl.BindBuffer(GL_PIXEL_PACK_BUFFER, r.buffer);
+             gl.BufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)w * h * 4, NULL, GL_STREAM_READ);
+-            gl.ReadPixels(x, y, w, h, GL_BGRA, GL_UNSIGNED_BYTE, (void *)0);
++            gl.ReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void *)0);
+             gl.BindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+             r.fence = gl.FenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+             r.serial = ++readbackSerial;
+@@ -1236,17 +1480,7 @@ struct Executor : GfxExecutor {
+         // A minimised or hidden window is not shown: waiting for the display's
+         // refresh there can block until it is shown again (OpenGL on
+         // XWayland), so the frame only keeps the pace.
+-        if (SDL_GetWindowFlags(window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)) {
+-            SDL_Delay(16);
+-            return;
+-        }
+-        int interval = vsync ? 1 : 0;
+-        if (swapInterval != interval) {
+-            SDL_GL_SetSwapInterval(interval);
+-            swapInterval = interval;
+-        }
+-        int sw = 0, sh = 0;
+-        SDL_GetWindowSizeInPixels(window, &sw, &sh);
++        int sw = g_panelWidth, sh = g_panelHeight;
+         if (sw != presentWidth || sh != presentHeight) {
+             Sys_Log("gfx: %dx%d shown in %dx%d pixels", backWidth, backHeight, sw, sh);
+             presentWidth = sw;
+@@ -1261,7 +1495,7 @@ struct Executor : GfxExecutor {
+         gl.Clear(GL_COLOR_BUFFER_BIT);
+         gl.BlitFramebuffer(0, 0, backWidth, backHeight, rect.x, sh - rect.y, rect.x + rect.width,
+                            sh - rect.y - rect.height, GL_COLOR_BUFFER_BIT, smoothScaling ? GL_LINEAR : GL_NEAREST);
+-        SDL_GL_SwapWindow(window);
++        SwapFbdevEgl();
+         gl.Enable(GL_SCISSOR_TEST);
+         bound.framebuffer = ~0u;
+     }
+@@ -1298,6 +1532,7 @@ struct Executor : GfxExecutor {
+             GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)r.width * r.height * 4, GL_MAP_READ_BIT);
+         if (map != NULL) {
+             readback.pixels.assign(map, map + (size_t)r.width * r.height);
++            for (auto &px : readback.pixels) px = (px & 0xff00ff00u) | ((px & 0xffu) << 16) | ((px >> 16) & 0xffu); // RGBA->BGRA
+             gl.UnmapBuffer(GL_PIXEL_PACK_BUFFER);
+             readback.readyWidth = r.width;
+             readback.readyHeight = r.height;
+@@ -1327,7 +1562,7 @@ struct Executor : GfxExecutor {
+         if (!Gfx_FrameHashWanted())
+             return;
+         std::vector<uint8_t> pixels((size_t)backWidth * backHeight * 4);
+-        gl.ReadPixels(0, 0, backWidth, backHeight, GL_BGRA, GL_UNSIGNED_BYTE, pixels.data());
++        gl.ReadPixels(0, 0, backWidth, backHeight, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+         Gfx_HashFrame(pixels.data(), backWidth, backHeight);
+     }
+ };
+@@ -1341,14 +1576,6 @@ GfxExecutor *Gfx_CreateGlExecutor(void)
+ 
+ unsigned long long Gfx_PrepareGlWindow(void)
+ {
+-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+-    // The game draws into its own framebuffer: the window's needs no depth.
+-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+-    if (Platform_GetSettingInt("video.gpu_debug", 0))
+-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
+-    return SDL_WINDOW_OPENGL;
++    // RG: SDL dummy window only; drawing is EGL fbdev GLES3 (gfx_gl.cpp).
++    return 0;
+ }
